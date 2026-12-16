@@ -11,6 +11,7 @@
 
 #include "fastgltf/types.hpp"
 #include "glm/common.hpp"
+#include "glm/gtc/type_precision.hpp"
 #include "glm/vec2.hpp"
 #include "glm/vec3.hpp"
 
@@ -38,8 +39,7 @@ public:
   virtual ~TextureRGB() = default;
 
   virtual glm::vec3 col_at_ray_hit(const glm::vec3& ray_in_dir, const RayCone& cone,
-                                   const HitInfo& surf_hit) const
-      = 0;
+                                   const HitInfo& surf_hit) const = 0;
 };
 
 class ConstColor : public TextureRGB {
@@ -80,6 +80,7 @@ public:
   }
 };
 
+// Image texture using floats
 class ImageTexture : public TextureRGB {
 public:
   uint32_t width;
@@ -112,7 +113,7 @@ public:
   // color when hitting a surface
   glm::vec3 col_at_ray_hit(const glm::vec3& ray_in_dir, const RayCone& cone,
                            const HitInfo& surf_hit) const override;
-  // color of background
+  // trilinear interpolation of mipmap
   glm::vec3 col_mipmap_interpolate(float lambda, const glm::vec2& uv) const;
 
   // return color for uv on given mipmap level. applies bilinear filtering
@@ -150,3 +151,69 @@ private:
 };
 
 ImageTexture load_imagetexture(const std::filesystem::path& ImageTexture_file);
+
+// image texture stored in 8 bit. Stored as sRGB
+class ImageTexture8Bit : public TextureRGB {
+public:
+  uint32_t width;
+  uint32_t height;
+  /*
+   * flattened size width * height. Top left corner is
+   * 0,0 index. mipmap level 0 is original image
+   */
+  std::vector<std::vector<glm::u8vec3>> mipmap;
+
+  TextureWrappingMode u_wrapping_mode = TextureWrappingMode::Repeat;
+  TextureWrappingMode v_wrapping_mode = TextureWrappingMode::Repeat;
+
+  float scale;
+
+public:
+  ImageTexture8Bit() = default;
+  ~ImageTexture8Bit() = default;
+
+  // make 8 bit image texture without making mipmaps
+  ImageTexture8Bit(const std::vector<std::vector<glm::u8vec3>>& image, uint32_t width,
+                   uint32_t height, TextureWrappingMode u_wrapping_mode,
+                   TextureWrappingMode v_wrapping_mode)
+      : width(width),
+        height(height),
+        mipmap(image),
+        u_wrapping_mode(u_wrapping_mode),
+        v_wrapping_mode(v_wrapping_mode) {};
+
+  // take sRGB image and make mipmaps. which are also in sRGB format
+  ImageTexture8Bit(const std::vector<glm::u8vec3>& image, uint32_t width, uint32_t height,
+                   TextureWrappingMode u_wrapping_mode, TextureWrappingMode v_wrapping_mode);
+
+  glm::vec3 col_at_ray_hit(const glm::vec3& ray_in_dir, const RayCone& cone,
+                           const HitInfo& surf_hit) const override;
+
+  // only for normal maps. convert to float and normalize after bilinear filtering
+  glm::vec3 get_normal(const glm::vec2& uv) const;
+
+  glm::vec3 col_mipmap_interpolate(float lambda, const glm::vec2& uv) const;
+
+private:
+  // return color for uv on given mipmap level. applies bilinear filtering
+  glm::vec3 normal_at_uv(const glm::vec2& uv) const;
+  glm::vec3 linear_col_mipmap(int mipmap, const glm::vec2& uv,
+                              const std::vector<std::vector<glm::vec3>>& linear_mipmaps) const;
+
+  // return color for uv on given mipmap level. converts from sRGB to linear and applies bilinear
+  // filtering
+  glm::vec3 col_at_uv_mipmap(int mipmap_level, const glm::vec2& uv) const;
+
+  float compute_texture_LOD(const glm::vec3& ray_dir, const RayCone& cone,
+                            const HitInfo& surf) const {
+    float lambda = 0.5f * std::log2((surf.tex_coord_area) / surf.primitive_area);
+    lambda += std::log2(std::abs(cone.cone_width) / std::abs(glm::dot(ray_dir, surf.hit_n_g)));
+    lambda += 0.5f * log2(width * height);
+
+    if (std::isnan(lambda)) {
+      return 0.f;
+    } else {
+      return lambda;
+    }
+  }
+};

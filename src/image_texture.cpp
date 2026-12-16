@@ -80,15 +80,12 @@ ImageTexture::ImageTexture(const std::vector<glm::vec3>& image, uint32_t width, 
   uint32_t prev_height = height;
 
   for (size_t l = 1; l < num_levels; l++) {
-    const std::vector<glm::vec3>& prev_img = mipmap[l - 1];
     int next_w = std::max(prev_width / 2u, 1u);
     int next_h = std::max(prev_height / 2u, 1u);
 
     // fmt::println("mipmap level {}. Width {}, Height {}", l, next_w, next_h);
 
     std::vector<glm::vec3> new_level(next_w * next_h);
-
-    uint32_t old_size = prev_width * prev_height;
 
 #pragma omp parallel for if (next_w * next_h > 4096)
     for (int y = 0; y < next_h; y++) {
